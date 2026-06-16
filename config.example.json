@@ -18,8 +18,8 @@
   "zcode_title": "Z Code@electron",
   "zcode_referer": "https://zcode.z.ai",
 
-  "_comment_models": "留空 [] = 从上游实时拉取全部可用模型（推荐，无需维护）；填具体模型名 = 作为白名单仅暴露这些。",
-  "models": [],
+  "_comment_models": "权威清单：你确定一定可用的模型。启动时与上游 /v1/models 并集去重后写回本文件。新模型出现时加一行即可，无需改代码。",
+  "models": ["GLM-5.2", "glm-5-turbo"],
   "upstream_timeout": 300,
   "log_level": "INFO"
 }

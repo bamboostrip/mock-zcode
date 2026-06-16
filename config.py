@@ -22,9 +22,10 @@ DEFAULT_ZCODE_TITLE = "Z Code@electron"
 DEFAULT_ZCODE_REFERER = "https://zcode.z.ai"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
-# models 为空 = 返回上游全部可用模型（推荐，无需维护）；
-# 非空 = 作为白名单，只暴露列出的模型。详见 models.py。
-DEFAULT_MODELS = []
+# models 是「权威清单」：用户手填确定一定可用的模型（上游列表滞后时靠它保留，
+# 如 GLM-5.2）。启动时与上游拉取的列表并集去重后写回 config.json。
+# 新模型出现时往这里加一行即可，无需改代码。
+DEFAULT_MODELS = ["GLM-5.2", "glm-5-turbo"]
 DEFAULT_UPSTREAM_TIMEOUT = 300.0
 DEFAULT_LOG_LEVEL = "INFO"
 

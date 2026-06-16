@@ -19,9 +19,10 @@ services:
     ports:
       - "8787:8787"
 
-    # config.json 挂载为只读；改完宿主机文件后 docker compose restart 即生效
+    # config.json 挂载为可写：服务会把合并后的模型清单写回本文件，故不能用 :ro。
+    # 改完宿主机 config.json 后 docker compose restart 即生效。
     volumes:
-      - ./config.json:/data/config.json:ro
+      - ./config.json:/data/config.json
 
     # 你服务器内存紧张，给个上限防止异常时失控。
     # 实测 5 并发峰值 ~30MB，128MB 留足余量。

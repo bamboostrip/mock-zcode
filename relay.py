@@ -336,12 +336,12 @@ class RelayServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, addr, handler, app_config):
+    def __init__(self, addr, handler, app_config, config_path):
         super().__init__(addr, handler)
         self.app_config = app_config
-        # 模型列表注册器：从上游实时拉取 + 内存缓存（不写文件）
+        # 模型清单：config.models ∪ 上游列表，启动时拉取合并并写回 config.json。
         from models import ModelRegistry
-        self.model_registry = ModelRegistry(app_config)
+        self.model_registry = ModelRegistry(app_config, config_path)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -385,15 +385,14 @@ def main(argv: list[str] | None = None) -> int:
     log.info("zcode-relay starting on %s:%s", host, port)
     log.info("upstream: anthropic=%s | openai=%s", ANTHROPIC_UPSTREAM, OPENAI_UPSTREAM)
     log.info("management auth: %s", "ENABLED" if cfg.management_key else "DISABLED (open access)")
-    if cfg.models:
-        log.info("models whitelist: %s (仅暴露这些)", ", ".join(cfg.models))
-    else:
-        log.info("models: 从上游实时拉取（config.models 为空=全部）")
+    log.info("models in config (authoritative): %s", ", ".join(cfg.models) or "(none)")
     if host == "0.0.0.0":
         log.warning("listening on 0.0.0.0 — ensure management_key is set; other machines on the "
                     "network can reach this service.")
 
-    server = RelayServer((host, port), RelayHandler, cfg)
+    server = RelayServer((host, port), RelayHandler, cfg, cfg_path)
+    # 启动时拉取上游列表，与 config.models 合并去重，写回 config.json。
+    server.model_registry.bootstrap()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

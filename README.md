@@ -90,7 +90,7 @@ docker compose down
 ```
 
 要点：
-- `config.json` 以只读 volume 挂载进容器 `/data/config.json`，**改完宿主机文件 `docker compose restart` 即生效**，无需重新 build。
+- `config.json` 以**可写** volume 挂载进容器 `/data/config.json`（服务会把合并后的模型清单写回它），**改完宿主机文件 `docker compose restart` 即生效**，无需重新 build。
 - config.json **不进镜像层**，真实 key 不会泄漏到镜像里。
 - 已设 `mem_limit: 128m`（实测 5 并发峰值约 30MB），服务器内存紧张可放心。
 - 内置 `HEALTHCHECK`，`docker ps` 会显示健康状态。
@@ -140,7 +140,7 @@ export ANTHROPIC_API_KEY=sk-relay-xxx
 | `zcode_app_version` | 伪装的 ZCode 版本 | `3.1.0` |
 | `zcode_agent` / `zcode_title` / `zcode_referer` | ZCode 身份字段 | 已填好 |
 | `zcode_session_id` | 会话 id，留空则启动时随机 | `""` |
-| `models` | 留空 `[]`=从上游实时拉取全部（推荐）；填模型名=白名单仅暴露这些 | `[]` |
+| `models` | 权威清单：你确定可用的模型。启动时与上游 `/v1/models` 并集去重后写回本文件。新模型加一行即可，无需改代码 | `GLM-5.2, glm-5-turbo` |
 | `upstream_timeout` | 上游超时秒数 | `300` |
 | `log_level` | 日志级别 | `INFO` |
 
