@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""
+zcode-relay — 把 ZCode 的 Coding Plan 额度转发成标准 API 给其他工具/其他机器使用。
+
+原理：
+    ZCode 客户端请求智谱上游时，会注入一组身份标识 header（User-Agent: ZCode/...,
+    X-ZCode-Agent: glm, X-ZCode-App-Version 等）。这些 header 是智谱侧识别"请求来自
+    ZCode"、从而走 Coding Plan 额度 + 0.67x 折算的依据。
+    本服务在转发请求时复刻这组 header，使任何接入本服务的工具都等价于"在 ZCode 内"调用。
+
+端点：
+    POST /v1/messages              Anthropic 格式（Claude Code / Cline-Anthropic / ZCode 自身）
+    POST /v1/chat/completions      OpenAI 格式（大多数工具默认）
+    GET  /v1/models                模型列表
+    GET  /healthz                  健康检查
+
+运行：
+    python3 relay.py                      # 读同目录 config.json
+    python3 relay.py --config /path/cfg   # 指定配置
+    python3 relay.py --host 0.0.0.0 --port 8787
+
+依赖：仅 Python 3.8+ 标准库。
+"""
+
+from __future__ import annotations
+
+import argparse
+import config
+import json
+import logging
+import os
+import ssl
+import sys
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+
+from upstream import (
+    ANTHROPIC_UPSTREAM,
+    OPENAI_UPSTREAM,
+    build_zcode_headers,
+    openai_to_anthropic_body,
+    anthropic_to_openai_response,
+)
+from sse import SSETranslator
+
+# --------------------------------------------------------------------------- #
+# 日志
+# --------------------------------------------------------------------------- #
+
+log = logging.getLogger("zcode-relay")
+
+
+def setup_logging(level: str) -> None:
+    logging.basicConfig(
+        level=getattr(logging, level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)-5s [%(threadName)s] %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+
+# --------------------------------------------------------------------------- #
+# 请求上下文：一次进来的请求要记录的元信息
+# --------------------------------------------------------------------------- #
+
+
+class RequestContext:
+    """一次外部请求的统计信息，用于日志。"""
+
+    __slots__ = ("req_id", "kind", "model", "stream", "t0")
+
+    def __init__(self, kind: str):
+        self.req_id = uuid.uuid4().hex[:12]
+        self.kind = kind  # "anthropic" | "openai"
+        self.model = "-"
+        self.stream = False
+        self.t0 = time.time()
+
+    def done(self, status: int, usage: dict | None) -> None:
+        dt = (time.time() - self.t0) * 1000
+        in_tok = out_tok = "-"
+        if usage:
+            in_tok = usage.get("input_tokens") or usage.get("prompt_tokens") or "-"
+            out_tok = usage.get("output_tokens") or usage.get("completion_tokens") or "-"
+        log.info(
+            "%s %s model=%s stream=%s status=%s %sms in=%s out=%s",
+            self.req_id, self.kind, self.model, self.stream, status,
+            f"{dt:.0f}", in_tok, out_tok,
+        )
+
+
+# --------------------------------------------------------------------------- #
+# HTTP handler
+# --------------------------------------------------------------------------- #
+
+
+class RelayHandler(BaseHTTPRequestHandler):
+    # 关掉默认 stderr 访问日志，我们自己打
+    def log_message(self, fmt, *args):  # noqa: D401
+        return
+
+    server_version = "zcode-relay/1.0"
+
+    # ---- 公共 ------------------------------------------------------------- #
+
+    @property
+    def cfg(self) -> "config.Config":
+        return self.server.app_config  # type: ignore[attr-defined]
+
+    def _check_auth(self) -> bool:
+        """校验外部调用方带来的管理 key。放在 Authorization 或 x-api-key 头里均可。"""
+        mgmt = self.cfg.management_key
+        if not mgmt:
+            return True  # 未配置则放行
+        provided = self.headers.get("Authorization", "")
+        if provided.lower().startswith("bearer "):
+            provided = provided[7:]
+        if not provided:
+            provided = self.headers.get("x-api-key", "") or self.headers.get("X-Api-Key", "")
+        return provided.strip() == mgmt
+
+    def _send_json(self, status: int, obj: dict) -> None:
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_body(self) -> bytes:
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        if n <= 0:
+            return b""
+        return self.rfile.read(n)
+
+    # ---- 路由 ------------------------------------------------------------- #
+
+    def do_GET(self):  # noqa: N802
+        path = urlparse(self.path).path
+        if path == "/healthz":
+            self._send_json(200, {"ok": True, "service": "zcode-relay"})
+            return
+        if path == "/v1/models":
+            self._handle_models()
+            return
+        self._send_json(404, {"error": {"type": "not_found", "message": f"unknown path {path}"}})
+
+    def do_POST(self):  # noqa: N802
+        path = urlparse(self.path).path
+        if not self._check_auth():
+            self._send_json(401, {"error": {"type": "authentication_error",
+                                            "message": "invalid management key"}})
+            return
+        if path == "/v1/messages" or path.endswith("/v1/messages"):
+            self._handle_anthropic()
+            return
+        if path == "/v1/chat/completions" or path.endswith("/v1/chat/completions"):
+            self._handle_openai()
+            return
+        self._send_json(404, {"error": {"type": "not_found", "message": f"unknown path {path}"}})
+
+    # ---- /v1/models ------------------------------------------------------- #
+
+    def _handle_models(self) -> None:
+        if not self._check_auth():
+            self._send_json(401, {"error": {"type": "authentication_error",
+                                            "message": "invalid management key"}})
+            return
+        data = {
+            "object": "list",
+            "data": [
+                {"id": m, "object": "model", "created": 0, "owned_by": "zcode-relay"}
+                for m in self.cfg.models
+            ],
+        }
+        self._send_json(200, data)
+
+    # ---- Anthropic /v1/messages ------------------------------------------ #
+
+    def _handle_anthropic(self) -> None:
+        ctx = RequestContext("anthropic")
+        body = self._read_body()
+        try:
+            payload = json.loads(body) if body else {}
+        except json.JSONDecodeError:
+            self._send_json(400, {"error": {"type": "invalid_request_error",
+                                            "message": "request body is not valid JSON"}})
+            return
+        ctx.model = payload.get("model", "-")
+        ctx.stream = bool(payload.get("stream"))
+        upstream_url = ANTHROPIC_UPSTREAM + "/v1/messages"
+        zcode_hdrs = build_zcode_headers(self.cfg, kind="anthropic")
+        self._forward(ctx, upstream_url, body, zcode_hdrs, translate=False)
+
+    # ---- OpenAI /v1/chat/completions ------------------------------------- #
+
+    def _handle_openai(self) -> None:
+        ctx = RequestContext("openai")
+        body = self._read_body()
+        try:
+            payload = json.loads(body) if body else {}
+        except json.JSONDecodeError:
+            self._send_json(400, {"error": {"type": "invalid_request_error",
+                                            "message": "request body is not valid JSON"}})
+            return
+        ctx.model = payload.get("model", "-")
+        ctx.stream = bool(payload.get("stream"))
+
+        # 智谱 coding endpoint 同时提供 OpenAI 兼容路径，直接走它，无需协议转换。
+        upstream_url = OPENAI_UPSTREAM + "/chat/completions"
+        zcode_hdrs = build_zcode_headers(self.cfg, kind="openai")
+        self._forward(ctx, upstream_url, body, zcode_hdrs, translate=False)
+
+    # ---- 通用转发 --------------------------------------------------------- #
+
+    def _forward(self, ctx: RequestContext, upstream_url: str, body: bytes,
+                 zcode_hdrs: dict, translate: bool) -> None:
+        import http.client
+        parsed = urlparse(upstream_url)
+        host = parsed.netloc
+        path = parsed.path
+
+        # 组装发往上游的 header：用户传入的 + ZCode 身份头 + 强制项
+        out_headers = {}
+        # 透传客户端带来的一些无害 header
+        for h in ("Accept",):
+            v = self.headers.get(h)
+            if v:
+                out_headers[h] = v
+        out_headers.update(zcode_hdrs)
+        # 注入真实 plan key（覆盖客户端可能自带的）
+        out_headers["x-api-key"] = self.cfg.api_key
+        out_headers["Content-Type"] = "application/json"
+        out_headers["Content-Length"] = str(len(body))
+
+        # 建连（HTTPS）
+        conn = http.client.HTTPSConnection(host, timeout=self.cfg.upstream_timeout)
+        try:
+            conn.request("POST", path, body=body, headers=out_headers)
+            resp = conn.getresponse()
+        except Exception as e:  # noqa: BLE001
+            log.warning("%s upstream connect failed: %s", ctx.req_id, e)
+            self._send_json(502, {"error": {"type": "upstream_error",
+                                            "message": f"failed to reach upstream: {e}"}})
+            return
+
+        status = resp.status
+        ctype = resp.getheader("Content-Type", "") or ""
+
+        # ---- 流式 ---- #
+        if ctx.stream or "text/event-stream" in ctype.lower():
+            self._stream_response(ctx, resp)
+            conn.close()
+            return
+
+        # ---- 非流式 ---- #
+        resp_body = resp.read()
+        try:
+            self.send_response(status)
+            for h, v in resp.getheaders():
+                if h.lower() in ("content-length", "transfer-encoding",
+                                 "content-encoding", "connection"):
+                    continue
+                self.send_header(h, v)
+            self.send_header("Content-Length", str(len(resp_body)))
+            self.end_headers()
+            self.wfile.write(resp_body)
+
+            usage = None
+            try:
+                rj = json.loads(resp_body)
+                usage = rj.get("usage") if isinstance(rj, dict) else None
+            except Exception:  # noqa: BLE001
+                pass
+            ctx.done(status, usage)
+        finally:
+            conn.close()
+
+    # ---- SSE 透传 ---- #
+    def _stream_response(self, ctx: RequestContext, resp) -> None:
+        ctype = resp.getheader("Content-Type", "") or "text/event-stream; charset=utf-8"
+        self.send_response(resp.status)
+        for h, v in resp.getheaders():
+            if h.lower() in ("content-length", "transfer-encoding",
+                             "content-encoding", "connection"):
+                continue
+            self.send_header(h, v)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        flushed = False
+        try:
+            while True:
+                chunk = resp.read(4096)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                flushed = True
+            if not flushed:
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            log.debug("%s client disconnected during stream", ctx.req_id)
+        ctx.done(resp.status, None)
+
+
+# --------------------------------------------------------------------------- #
+# server
+# --------------------------------------------------------------------------- #
+
+
+class RelayServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, addr, handler, app_config):
+        super().__init__(addr, handler)
+        self.app_config = app_config
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="zcode-relay: forward ZCode Coding Plan as a standard API.")
+    ap.add_argument("--config", "-c", default=None, help="path to config.json (default: same dir as this script)")
+    ap.add_argument("--host", default=None, help="bind host (overrides config)")
+    ap.add_argument("--port", type=int, default=None, help="bind port (overrides config)")
+    args = ap.parse_args(argv)
+
+    cfg_path = args.config or os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+    try:
+        cfg = config.load(cfg_path)
+    except FileNotFoundError:
+        print(f"config.json not found at {cfg_path}\n"
+              "copy config.example.json to config.json and edit it first.", file=sys.stderr)
+        return 2
+    except config.ConfigError as e:
+        print(f"config error: {e}", file=sys.stderr)
+        return 2
+
+    host = args.host or cfg.host
+    port = args.port or cfg.port
+    setup_logging(cfg.log_level)
+
+    log.info("zcode-relay starting on %s:%s", host, port)
+    log.info("upstream: anthropic=%s | openai=%s", ANTHROPIC_UPSTREAM, OPENAI_UPSTREAM)
+    log.info("management auth: %s", "ENABLED" if cfg.management_key else "DISABLED (open access)")
+    log.info("models: %s", ", ".join(cfg.models))
+    if host == "0.0.0.0":
+        log.warning("listening on 0.0.0.0 — ensure management_key is set; other machines on the "
+                    "network can reach this service.")
+
+    server = RelayServer((host, port), RelayHandler, cfg)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        log.info("shutting down...")
+        server.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

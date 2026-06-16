@@ -1,0 +1,26 @@
+# zcode-relay systemd 服务示例（Linux 开机自启）
+#
+# 安装方法（以 root 或 sudo 执行）：
+#   1. 把项目放到 /opt/zcode-relay
+#   2. cp zcode-relay.service /etc/systemd/system/
+#   3. systemctl daemon-reload
+#   4. systemctl enable --now zcode-relay
+#   5. systemctl status zcode-relay        查看状态
+#      journalctl -u zcode-relay -f        查看日志
+
+[Unit]
+Description=zcode-relay (forward ZCode Coding Plan as standard API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/zcode-relay
+ExecStart=/usr/bin/python3 /opt/zcode-relay/relay.py
+Restart=on-failure
+RestartSec=5
+# 如果你的 config.json 在别处：
+# ExecStart=/usr/bin/python3 /opt/zcode-relay/relay.py --config /etc/zcode-relay/config.json
+
+[Install]
+WantedBy=multi-user.target

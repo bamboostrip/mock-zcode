@@ -1,0 +1,23 @@
+{
+  "_comment": "复制本文件为 config.json 后修改。api_key 可填 'auto' 自动从本机 ZCode 读取。",
+
+  "api_key": "auto",
+
+  "host": "0.0.0.0",
+  "port": 8787,
+
+  "_comment_auth": "外部工具调用本服务时要带的 key。强烈建议设置，否则同网段任何人都能白嫖你的额度。",
+  "management_key": "change-this-to-a-long-random-secret",
+
+  "anthropic_base": "https://open.bigmodel.cn/api/anthropic",
+  "openai_base": "https://open.bigmodel.cn/api/coding/paas/v4",
+
+  "zcode_app_version": "3.1.0",
+  "zcode_agent": "glm",
+  "zcode_title": "Z Code@electron",
+  "zcode_referer": "https://zcode.z.ai",
+
+  "models": ["GLM-5.2", "GLM-5-Turbo"],
+  "upstream_timeout": 300,
+  "log_level": "INFO"
+}
