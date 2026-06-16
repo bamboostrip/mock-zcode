@@ -18,7 +18,8 @@
   "zcode_title": "Z Code@electron",
   "zcode_referer": "https://zcode.z.ai",
 
-  "models": ["GLM-5.2", "GLM-5-Turbo"],
+  "_comment_models": "留空 [] = 从上游实时拉取全部可用模型（推荐，无需维护）；填具体模型名 = 作为白名单仅暴露这些。",
+  "models": [],
   "upstream_timeout": 300,
   "log_level": "INFO"
 }

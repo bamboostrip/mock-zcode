@@ -140,7 +140,7 @@ export ANTHROPIC_API_KEY=sk-relay-xxx
 | `zcode_app_version` | 伪装的 ZCode 版本 | `3.1.0` |
 | `zcode_agent` / `zcode_title` / `zcode_referer` | ZCode 身份字段 | 已填好 |
 | `zcode_session_id` | 会话 id，留空则启动时随机 | `""` |
-| `models` | `/v1/models` 返回的列表 | GLM-5.2, GLM-5-Turbo |
+| `models` | 留空 `[]`=从上游实时拉取全部（推荐）；填模型名=白名单仅暴露这些 | `[]` |
 | `upstream_timeout` | 上游超时秒数 | `300` |
 | `log_level` | 日志级别 | `INFO` |
 
@@ -152,6 +152,7 @@ zcode-relay/
 ├── config.py             配置加载与校验（含自动读取本机 ZCode key）
 ├── upstream.py           上游端点 + ZCode 身份 header 构建（核心）
 ├── sse.py                SSE 流式工具
+├── models.py             模型列表（上游实时拉取+内存缓存+白名单）
 ├── config.example.json   配置模板
 ├── start.bat / start.sh  启动脚本（本地裸跑）
 ├── zcode-relay.service   systemd 服务文件（本地裸跑开机自启）

@@ -185,11 +185,14 @@ class RelayHandler(BaseHTTPRequestHandler):
             self._send_json(401, {"error": {"type": "authentication_error",
                                             "message": "invalid management key"}})
             return
+        # 从上游实时拉取（带内存缓存），config.models 作为可选白名单。
+        # 失败会自动回退，不会让这个端点挂掉。
+        models = self.server.model_registry.list_models()  # type: ignore[attr-defined]
         data = {
             "object": "list",
             "data": [
                 {"id": m, "object": "model", "created": 0, "owned_by": "zcode-relay"}
-                for m in self.cfg.models
+                for m in models
             ],
         }
         self._send_json(200, data)
@@ -336,6 +339,9 @@ class RelayServer(ThreadingHTTPServer):
     def __init__(self, addr, handler, app_config):
         super().__init__(addr, handler)
         self.app_config = app_config
+        # 模型列表注册器：从上游实时拉取 + 内存缓存（不写文件）
+        from models import ModelRegistry
+        self.model_registry = ModelRegistry(app_config)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -379,7 +385,10 @@ def main(argv: list[str] | None = None) -> int:
     log.info("zcode-relay starting on %s:%s", host, port)
     log.info("upstream: anthropic=%s | openai=%s", ANTHROPIC_UPSTREAM, OPENAI_UPSTREAM)
     log.info("management auth: %s", "ENABLED" if cfg.management_key else "DISABLED (open access)")
-    log.info("models: %s", ", ".join(cfg.models))
+    if cfg.models:
+        log.info("models whitelist: %s (仅暴露这些)", ", ".join(cfg.models))
+    else:
+        log.info("models: 从上游实时拉取（config.models 为空=全部）")
     if host == "0.0.0.0":
         log.warning("listening on 0.0.0.0 — ensure management_key is set; other machines on the "
                     "network can reach this service.")
