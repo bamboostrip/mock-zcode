@@ -7,3 +7,9 @@ relay-test.log
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
+.mimocode/
+
+# 打包产物
+*.tar.gz
+.ace-tool/

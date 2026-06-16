@@ -1,0 +1,22 @@
+[project]
+name = "zcode-relay"
+version = "2.0.0"
+description = "Forward ZCode Coding Plan quota as a standard API (Anthropic + OpenAI compatible)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "httpx[http2]>=0.28",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "respx>=0.22",        # mock httpx 请求
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]

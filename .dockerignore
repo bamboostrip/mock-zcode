@@ -2,11 +2,20 @@
 config.json
 *.local.json
 
+# 虚拟环境（builder 阶段会重新创建，本地的不带入）
+.venv/
+
+# 测试（运行时不需要）
+tests/
+
 # 测试/运行产物
 *.log
 __pycache__/
 *.pyc
 relay-test*.log
+.pytest_cache/
+
+# uv.lock 不排除（利于可复现构建）—— 实际上保留它更好，这里不忽略
 
 # 版本控制
 .git/
@@ -21,6 +30,10 @@ Dockerfile
 docker-compose.yml
 .dockerignore
 
-# 文档（可选，打进镜像也没用但省点体积）
+# 文档（打进镜像没用，省体积）
 README.md
 docs/
+
+# 打包产物
+*.tar.gz
+zcode-relay.tar.gz

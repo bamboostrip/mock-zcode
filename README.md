@@ -41,11 +41,11 @@
 ## 快速开始
 
 两种部署方式任选其一：
-- **方式 A：本地裸跑**（开发 / 单机）— 只需 Python 3.8+
+- **方式 A：本地裸跑**（开发 / 单机）— Python 3.11+ + uv
 - **方式 B：Docker 部署**（推荐用于服务器）— 只需 Docker
 
 ### 前置
-- 方式 A：Python 3.8+（仅标准库，无需 pip 装包）
+- 方式 A：Python 3.11+、[uv](https://docs.astral.sh/uv/)（`uv sync` 装依赖：fastapi/uvicorn/httpx）
 - 方式 B：Docker + Docker Compose
 
 #### 方式 A：本地裸跑
@@ -61,9 +61,10 @@ cp config.example.json config.json
 - `port`: 默认 8787
 
 ### 2. 启动
-**Linux/macOS：**
+**Linux/macOS/Windows（用 uv）：**
 ```bash
-./start.sh
+uv sync                 # 装依赖（首次）
+uv run python relay.py  # 启动
 ```
 
 **Windows：** 双击 `start.bat`，或

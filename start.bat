@@ -1,18 +1,11 @@
 @echo off
-REM zcode-relay Windows 启动脚本
-REM 双击即可运行，或在此目录打开 cmd 执行 start.bat
+REM zcode-relay Windows 启动脚本（uv 管理）
 setlocal
 cd /d "%~dp0"
 
-REM 优先用 py launcher，其次 python，最后 python3
-set "PY="
-where py >nul 2>nul && set "PY=py"
-if not defined PY where python >nul 2>nul && set "PY=python"
-if not defined PY where python3 >nul 2>nul && set "PY=python3"
-
-if not defined PY (
-  echo [错误] 未找到 Python。请先安装 Python 3.8+：https://www.python.org/downloads/
-  echo        安装时勾选 "Add Python to PATH"。
+where uv >nul 2>nul
+if errorlevel 1 (
+  echo [错误] 未找到 uv。请先安装：https://docs.astral.sh/uv/
   pause
   exit /b 1
 )
@@ -30,7 +23,7 @@ if not exist config.json (
   exit /b 1
 )
 
-echo [启动] zcode-relay ...
-echo        按 Ctrl+C 停止。
-%PY% relay.py %*
+echo [启动] zcode-relay ... (Ctrl+C 停止)
+uv sync
+uv run python relay.py %*
 pause

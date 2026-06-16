@@ -24,10 +24,10 @@ services:
     volumes:
       - ./config.json:/data/config.json
 
-    # 你服务器内存紧张，给个上限防止异常时失控。
-    # 实测 5 并发峰值 ~30MB，128MB 留足余量。
-    mem_limit: 128m
-    mem_reservation: 32m
+    # FastAPI+uvicorn+httpx 空载约 50-60MB，5 并发峰值约 70-90MB。
+    # 256MB 留足余量；服务器内存紧张时可下调到 192m。
+    mem_limit: 256m
+    mem_reservation: 64m
 
     # 日志滚动，避免长期运行撑爆磁盘
     logging:
