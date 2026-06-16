@@ -68,7 +68,7 @@ def setup_logging(level: str) -> None:
 class RequestContext:
     """一次外部请求的统计信息，用于日志。"""
 
-    __slots__ = ("req_id", "kind", "model", "stream", "t0")
+    __slots__ = ("req_id", "kind", "model", "stream", "t0", "ttfb")
 
     def __init__(self, kind: str):
         self.req_id = uuid.uuid4().hex[:12]
@@ -76,17 +76,20 @@ class RequestContext:
         self.model = "-"
         self.stream = False
         self.t0 = time.time()
+        self.ttfb = None  # 收到上游首字节的时间戳（秒），None=未到达
 
     def done(self, status: int, usage: dict | None) -> None:
         dt = (time.time() - self.t0) * 1000
+        ttfb_ms = f"{(self.ttfb - self.t0) * 1000:.0f}" if self.ttfb else "-"
         in_tok = out_tok = "-"
         if usage:
             in_tok = usage.get("input_tokens") or usage.get("prompt_tokens") or "-"
             out_tok = usage.get("output_tokens") or usage.get("completion_tokens") or "-"
+        # ttfb = relay 收到请求 → 收到上游响应头。小=relay/建连快，慢都在模型生成。
         log.info(
-            "%s %s model=%s stream=%s status=%s %sms in=%s out=%s",
+            "%s %s model=%s stream=%s status=%s ttfb=%sms total=%sms in=%s out=%s",
             self.req_id, self.kind, self.model, self.stream, status,
-            f"{dt:.0f}", in_tok, out_tok,
+            ttfb_ms, f"{dt:.0f}", in_tok, out_tok,
         )
 
 
@@ -101,6 +104,10 @@ class RelayHandler(BaseHTTPRequestHandler):
         return
 
     server_version = "zcode-relay/1.0"
+    # 必须用 HTTP/1.1：流式响应无 Content-Length，靠 chunked transfer 编码
+    # 明确结束（0\r\n\r\n）。HTTP/1.0 下客户端只能等连接关闭判断结束，
+    # 而 keep-alive 不关连接 → 客户端一直等到超时。这是「转发超时」的根因。
+    protocol_version = "HTTP/1.1"
 
     # 客户端在 keep-alive 空闲期、或主动取消请求时断开连接，Windows 上常以
     # ConnectionResetError(10054) / ConnectionAbortedError(10053) 形式抛出。
@@ -242,10 +249,10 @@ class RelayHandler(BaseHTTPRequestHandler):
         host = parsed.netloc
         path = parsed.path
 
-        # 组装发往上游的 header：用户传入的 + ZCode 身份头 + 强制项
+        # 组装发往上游的 header：客户端透传的协议头 + ZCode 身份头 + 强制项
         out_headers = {}
-        # 透传客户端带来的一些无害 header
-        for h in ("Accept",):
+        # 透传客户端带来的协议头（Anthropic/OpenAI 协议自带的，让 SDK 自己管）
+        for h in ("Accept", "anthropic-version", "anthropic-beta"):
             v = self.headers.get(h)
             if v:
                 out_headers[h] = v
@@ -254,6 +261,9 @@ class RelayHandler(BaseHTTPRequestHandler):
         out_headers["x-api-key"] = self.cfg.api_key
         out_headers["Content-Type"] = "application/json"
         out_headers["Content-Length"] = str(len(body))
+        # Anthropic 端点必须带 anthropic-version；客户端没带则兜底默认值
+        if ctx.kind == "anthropic" and "anthropic-version" not in out_headers:
+            out_headers["anthropic-version"] = "2023-06-01"
 
         # 建连（HTTPS）
         conn = http.client.HTTPSConnection(host, timeout=self.cfg.upstream_timeout)
@@ -265,6 +275,8 @@ class RelayHandler(BaseHTTPRequestHandler):
             self._send_json(502, {"error": {"type": "upstream_error",
                                             "message": f"failed to reach upstream: {e}"}})
             return
+        # 收到上游响应头 → 记录 ttfb（time to first byte）
+        ctx.ttfb = time.time()
 
         status = resp.status
         ctype = resp.getheader("Content-Type", "") or ""
@@ -309,7 +321,11 @@ class RelayHandler(BaseHTTPRequestHandler):
             self.send_header(h, v)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
+        # 流式无 Content-Length，用 Connection: close：发完流即关连接，
+        # 客户端靠 EOF 判断结束。比 keep-alive+chunked 更简单可靠，
+        # 避免 keep-alive 不关连接导致客户端等到超时。
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.end_headers()
         flushed = False
         try:

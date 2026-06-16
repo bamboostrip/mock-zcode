@@ -20,39 +20,33 @@ OPENAI_UPSTREAM = "https://open.bigmodel.cn/api/coding/paas/v4"
 def build_zcode_headers(cfg: "Config", *, kind: str) -> dict[str, str]:
     """构建发往上游的身份标识 header。
 
-    对应 ZCode 源码中的两组 header：
-      1. 静态身份头（createDefaultProviderHeaders / zYn）:
-         User-Agent / X-ZCode-App-Version / X-Title / X-ZCode-Agent / HTTP-Referer
-      2. 单次请求归因头（createModelRequestAttributionHeaders / grt）:
-         x-request-id / x-zcode-trace-id / x-session-id / x-query-id
+    字段严格对齐真实 ZCode 客户端抓包结果（来自 model-io rollout 日志）：
+      静态身份：HTTP-Referer / User-Agent / X-ZCode-App-Version / X-Title / X-ZCode-Agent
+      归因头：  x-request-id / x-zcode-trace-id / x-query-id / x-session-id（均纯 UUID 格式）
+
+    注意：anthropic-version / anthropic-beta 等 Anthropic 协议头由 SDK/客户端管理，
+    此处不加、不覆盖，交给转发层透传客户端带来的值，避免干扰 SDK 行为。
 
     session_id 在一个 relay 进程内保持稳定，模拟一个长期 ZCode 会话。
     """
-    request_id = f"req_{uuid.uuid4().hex[:24]}"
-    trace_id = f"trace_{uuid.uuid4().hex[:24]}"
-    session_id = cfg.zcode_session_id or f"sess_{uuid.uuid4()}"
+    request_id = str(uuid.uuid4())
+    trace_id = str(uuid.uuid4())
+    query_id = str(uuid.uuid4())
+    session_id = cfg.zcode_session_id or str(uuid.uuid4())
 
-    headers = {
+    return {
         # ---- 静态身份 ----
+        "HTTP-Referer": cfg.zcode_referer,
         "User-Agent": f"ZCode/{cfg.zcode_app_version}",
         "X-ZCode-App-Version": cfg.zcode_app_version,
-        "X-ZCode-Agent": cfg.zcode_agent,
         "X-Title": cfg.zcode_title,
-        "HTTP-Referer": cfg.zcode_referer,
+        "X-ZCode-Agent": cfg.zcode_agent,
         # ---- 单次请求归因 ----
         "x-request-id": request_id,
         "x-zcode-trace-id": trace_id,
+        "x-query-id": query_id,
         "x-session-id": session_id,
     }
-
-    if kind == "anthropic":
-        headers["anthropic-version"] = "2023-06-01"
-        headers["anthropic-beta"] = "fine-grained-tool-streaming-2025-05-14"
-    elif kind == "openai":
-        # OpenAI 兼容路径同样带上身份头，保持来源标识一致
-        pass
-
-    return headers
 
 
 # --------------------------------------------------------------------------- #
