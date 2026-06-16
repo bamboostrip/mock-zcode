@@ -345,7 +345,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=None, help="bind port (overrides config)")
     args = ap.parse_args(argv)
 
-    cfg_path = args.config or os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+    # 配置文件查找顺序（前者优先）：
+    #   1. --config 显式指定
+    #   2. RELAY_CONFIG 环境变量（Docker 用，Dockerfile 里设为 /data/config.json）
+    #   3. 脚本同目录的 config.json（本地裸跑的默认行为，保持不变）
+    #   4. /data/config.json（容器挂载点的兜底）
+    # 本地用户不设环境变量时，命中的是 #3，行为与之前完全一致。
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    cfg_path = (
+        args.config
+        or os.environ.get("RELAY_CONFIG")
+        or os.path.join(script_dir, "config.json")
+    )
+    if not os.path.isfile(cfg_path):
+        # 兜底：容器挂载点
+        data_cfg = "/data/config.json"
+        if os.path.isfile(data_cfg):
+            cfg_path = data_cfg
     try:
         cfg = config.load(cfg_path)
     except FileNotFoundError:

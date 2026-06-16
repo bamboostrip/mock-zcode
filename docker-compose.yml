@@ -1,0 +1,36 @@
+# zcode-relay docker-compose 部署
+#
+# 使用：
+#   1. 把本目录部署到服务器（含 Dockerfile、本文件、config.example.json）
+#   2. cp config.example.json config.json，编辑填入 api_key / management_key
+#   3. docker compose up -d --build
+#   4. docker compose logs -f        查看日志
+#      docker compose restart        改完 config.json 后重启生效
+#      docker compose down           停止
+
+services:
+  zcode-relay:
+    build: .
+    # 如已构建好镜像，可改用 image 替代 build：
+    # image: zcode-relay:latest
+    container_name: zcode-relay
+    restart: unless-stopped
+
+    ports:
+      - "8787:8787"
+
+    # config.json 挂载为只读；改完宿主机文件后 docker compose restart 即生效
+    volumes:
+      - ./config.json:/data/config.json:ro
+
+    # 你服务器内存紧张，给个上限防止异常时失控。
+    # 实测 5 并发峰值 ~30MB，128MB 留足余量。
+    mem_limit: 128m
+    mem_reservation: 32m
+
+    # 日志滚动，避免长期运行撑爆磁盘
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

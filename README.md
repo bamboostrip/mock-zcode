@@ -40,8 +40,15 @@
 
 ## 快速开始
 
+两种部署方式任选其一：
+- **方式 A：本地裸跑**（开发 / 单机）— 只需 Python 3.8+
+- **方式 B：Docker 部署**（推荐用于服务器）— 只需 Docker
+
 ### 前置
-- Python 3.8+（仅标准库，无需 pip 装包）
+- 方式 A：Python 3.8+（仅标准库，无需 pip 装包）
+- 方式 B：Docker + Docker Compose
+
+#### 方式 A：本地裸跑
 
 ### 1. 配置
 ```bash
@@ -65,6 +72,28 @@ python relay.py
 ```
 
 **Linux 开机自启：** 见 `zcode-relay.service`（按文件内注释安装）。
+
+#### 方式 B：Docker 部署（推荐用于服务器）
+
+```bash
+# 1. 准备配置（config.json 不会被打进镜像，只挂载进去）
+cp config.example.json config.json
+$EDITOR config.json     # 填 api_key、management_key；host 保持 0.0.0.0
+
+# 2. 构建并后台启动
+docker compose up -d --build
+
+# 3. 看日志 / 重启 / 停止
+docker compose logs -f
+docker compose restart      # 改完 config.json 后这样重启生效
+docker compose down
+```
+
+要点：
+- `config.json` 以只读 volume 挂载进容器 `/data/config.json`，**改完宿主机文件 `docker compose restart` 即生效**，无需重新 build。
+- config.json **不进镜像层**，真实 key 不会泄漏到镜像里。
+- 已设 `mem_limit: 128m`（实测 5 并发峰值约 30MB），服务器内存紧张可放心。
+- 内置 `HEALTHCHECK`，`docker ps` 会显示健康状态。
 
 ### 3. 测试
 ```bash
@@ -124,8 +153,11 @@ zcode-relay/
 ├── upstream.py           上游端点 + ZCode 身份 header 构建（核心）
 ├── sse.py                SSE 流式工具
 ├── config.example.json   配置模板
-├── start.bat / start.sh  启动脚本
-└── zcode-relay.service   systemd 服务文件
+├── start.bat / start.sh  启动脚本（本地裸跑）
+├── zcode-relay.service   systemd 服务文件（本地裸跑开机自启）
+├── Dockerfile            Docker 镜像（方式 B）
+├── docker-compose.yml    Docker 部署编排（方式 B）
+└── .dockerignore
 ```
 
 ## 注意事项

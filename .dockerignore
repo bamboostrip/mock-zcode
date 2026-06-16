@@ -1,0 +1,26 @@
+# 绝不能进镜像的：含真实 key 的配置
+config.json
+*.local.json
+
+# 测试/运行产物
+*.log
+__pycache__/
+*.pyc
+relay-test*.log
+
+# 版本控制
+.git/
+.gitignore
+
+# 本地运行入口（容器内用不到）
+start.bat
+start.sh
+
+# Docker 自身文件（避免循环 COPY）
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# 文档（可选，打进镜像也没用但省点体积）
+README.md
+docs/
