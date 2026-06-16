@@ -11,7 +11,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # 仅拷贝源码（config.json 被运维独立挂载，镜像里不含任何 key）
-COPY relay.py config.py upstream.py sse.py /app/
+# 新增 .py 模块时记得加到这里，否则容器会 ModuleNotFoundError。
+COPY relay.py config.py upstream.py sse.py models.py /app/
 
 # 配置挂载点；docker-compose 会把宿主机 ./config.json 挂到这里
 RUN mkdir -p /data
