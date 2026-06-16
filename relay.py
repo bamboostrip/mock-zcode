@@ -102,6 +102,24 @@ class RelayHandler(BaseHTTPRequestHandler):
 
     server_version = "zcode-relay/1.0"
 
+    # 客户端在 keep-alive 空闲期、或主动取消请求时断开连接，Windows 上常以
+    # ConnectionResetError(10054) / ConnectionAbortedError(10053) 形式抛出。
+    # http.server 默认不捕获，会把整段栈打到 stderr，淹没有用日志。这里降为
+    # DEBUG，对已成功返回的请求无影响。
+    _QUIET_CONN_ERRORS = (
+        ConnectionResetError,
+        ConnectionAbortedError,
+        BrokenPipeError,
+    )
+
+    def handle(self) -> None:  # noqa: D401
+        try:
+            super().handle()
+        except self._QUIET_CONN_ERRORS:
+            log.debug("client disconnected (connection reset/aborted)", exc_info=True)
+        except TimeoutError:
+            log.debug("client connection timed out")
+
     # ---- 公共 ------------------------------------------------------------- #
 
     @property
